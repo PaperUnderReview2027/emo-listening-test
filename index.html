@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listening Test</title>
+<script src="config.js"></script>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
+    --accent: #2f5d8a; --accent-soft: #e6eef6; --ok: #2e7d4f; --warn: #b5502b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 20px 80px; }
+  h1 { font-size: 22px; margin: 8px 0 2px; }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+  .en { color: var(--muted); font-size: 0.92em; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 14px 0; }
+  label.field { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input[type=text], select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; width: 100%; max-width: 360px; }
+  .opts label { display: inline-flex; align-items: center; gap: 6px; margin: 4px 18px 4px 0; font-weight: normal; }
+  button { font: inherit; padding: 9px 20px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .warn { color: var(--warn); }
+  table.scale { border-collapse: collapse; margin: 6px 0 4px; font-size: 13.5px; }
+  table.scale td { padding: 2px 12px 2px 0; }
+  .progress { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 8px 0 2px; }
+  .progress > div { height: 100%; background: var(--accent); transition: width .2s; }
+  .ref { border-left: 4px solid var(--accent); background: var(--accent-soft); }
+  .ref .text { margin-top: 8px; font-size: 14px; }
+  audio { width: 100%; height: 36px; margin: 6px 0 2px; }
+  .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .clip { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .clip.done { border-color: #b9d6c4; }
+  .clip-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; }
+  .played { font-size: 12px; font-weight: normal; color: var(--muted); }
+  .played.yes { color: var(--ok); }
+  .metric { margin-top: 8px; }
+  .metric-name { font-size: 13px; color: var(--muted); margin-bottom: 3px; }
+  .pills { display: flex; gap: 6px; }
+  .pills label { flex: 1; }
+  .pills input { position: absolute; opacity: 0; pointer-events: none; }
+  .pills span { display: block; text-align: center; padding: 6px 0; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; user-select: none; }
+  .pills input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .pills input:disabled + span { opacity: 0.35; cursor: not-allowed; }
+  .pills input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .legend { font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; margin-top: 2px; }
+  .nav { position: sticky; bottom: 0; background: linear-gradient(transparent, var(--bg) 30%); padding: 18px 0 6px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+
+<script>
+(function () {
+  "use strict";
+  const C = window.TEST_CONFIG;
+  const app = document.getElementById("app");
+  const LETTERS = "ABCDEFGHIJKLMNOP";
+  const MIN_LISTEN = 0.9;   // 样本须播放到 90% 以上才算听过
+
+  // ---------- 工具 ----------
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === "class") el.className = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const k of kids.flat()) if (k != null) el.append(k.nodeType ? k : document.createTextNode(k));
+    return el;
+  }
+  function bi(zh, en) { return [zh, " ", h("span", { class: "en" }, en)]; }
+  function seeded(str) {          // mulberry32, 种子来自 rater+batch, 刷新后顺序不变
+    let a = 0;
+    for (const c of str) a = (Math.imul(a ^ c.charCodeAt(0), 2654435761) + 1) >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function shuffle(arr, rnd) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  function download(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const a = h("a", { href: url, download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // ---------- 状态 (localStorage, 中途刷新/关闭可续做) ----------
+  // 进度的存储键包含题目内容的指纹: 网页重新生成 (分批、题目、指标有任何变化) 后, 旧进度自动作废
+  function fingerprint() {
+    const str = JSON.stringify([C.version, C.metrics.map(m => m.id),
+      Object.entries(C.batches).map(([b, B]) => [b, B.trials.map(t => t.id + ":" + t.clips.map(c => c.id).join(",")), B.repeats])]);
+    let h1 = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) h1 = Math.imul(h1 ^ str.charCodeAt(i), 16777619) >>> 0;
+    return h1.toString(16);
+  }
+  const STORE = "lt_" + fingerprint();
+  // 清掉旧版本留下的进度
+  Object.keys(localStorage).filter(k => k.startsWith("lt_") && k !== STORE).forEach(k => localStorage.removeItem(k));
+  let S = null;
+  try { S = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (e) { S = null; }
+  function save() { localStorage.setItem(STORE, JSON.stringify(S)); }
+  // 进度与当前题目不一致 (比如手动改过) 时丢弃
+  function stateValid(st) {
+    const B = st && C.batches[st.batch];
+    if (!B || !Array.isArray(st.screens)) return false;
+    return st.screens.every(sc => {
+      const t = B.trials.find(x => x.id === sc.trial);
+      return t && sc.order.length === t.clips.length && sc.order.every(cid => t.clips.some(c => c.id === cid));
+    });
+  }
+  if (S && !stateValid(S)) { localStorage.removeItem(STORE); S = null; }
+
+  // 出错时在页面上提示, 不要静默卡住
+  window.addEventListener("error", e => {
+    if (document.getElementById("fatal")) return;
+    const box = document.createElement("div");
+    box.id = "fatal";
+    box.className = "card warn";
+    box.textContent = "页面出错，请截图发给组织者，然后刷新页面重试。/ Something went wrong; please send a screenshot to the organizer and reload. (" + e.message + ")";
+    document.getElementById("app").prepend(box);
+  });
+
+  function buildScreens(batch, rater) {
+    const rnd = seeded(rater + "|" + batch);
+    const B = C.batches[batch];
+    const trials = shuffle(B.trials, rnd);
+    const screens = trials.map(t => ({ trial: t.id, repeat: false, order: shuffle(t.clips.map(c => c.id), rnd) }));
+    // 重复题插到后半段, 且和原题至少隔 3 屏
+    for (const rid of B.repeats) {
+      const orig = screens.findIndex(s => s.trial === rid && !s.repeat);
+      const t = B.trials.find(x => x.id === rid);
+      const lo = Math.max(Math.floor(screens.length / 2), orig + 4);
+      const pos = Math.min(screens.length, lo + Math.floor(rnd() * Math.max(1, screens.length - lo + 1)));
+      screens.splice(pos, 0, { trial: rid, repeat: true, order: shuffle(t.clips.map(c => c.id), rnd) });
+    }
+    return screens;
+  }
+
+  // ---------- 页面: 开始 ----------
+  function renderStart() {
+    const params = new URLSearchParams(location.search);
+    const batches = Object.keys(C.batches);
+    const fixedBatch = batches.includes(params.get("batch")) ? params.get("batch") : null;
+
+    const rater = h("input", { type: "text", id: "rater", placeholder: "例如 / e.g. R01", value: params.get("rater") || "" });
+    const batchSel = h("select", { id: "batch", disabled: !!fixedBatch },
+      batches.map(b => h("option", { value: b, selected: b === fixedBatch }, "第 " + b + " 组 / Batch " + b)));
+    const phones = h("input", { type: "checkbox", id: "phones" });
+    const quiet = h("input", { type: "checkbox", id: "quiet" });
+    const err = h("p", { class: "warn hidden" });
+
+    const metricsInfo = C.metrics.map(m => h("div", { class: "card" },
+      h("h2", {}, bi(m.zh, m.en)),
+      h("div", {}, m.q_zh), h("div", { class: "en" }, m.q_en),
+      h("table", { class: "scale" }, m.scale_zh.map((s, i) =>
+        h("tr", {}, h("td", {}, h("b", {}, String(i + 1))), h("td", {}, s), h("td", { class: "en" }, m.scale_en[i])))),
+      h("div", { class: "hint" }, m.ignore_zh, " ", m.ignore_en)));
+
+    function start() {
+      const r = rater.value.trim();
+      if (!r) return showErr("请填写听者编号 / Please enter your ID.");
+      if (!phones.checked || !quiet.checked) return showErr("请确认佩戴耳机、环境安静 / Please confirm headphones and a quiet room.");
+      const b = fixedBatch || batchSel.value;
+      S = { rater: r, batch: b, start: new Date().toISOString(), ua: navigator.userAgent,
+            screens: buildScreens(b, r), idx: 0, ratings: {}, times: {}, finished: null };
+      save(); renderScreen();
+    }
+    function showErr(msg) { err.textContent = msg; err.classList.remove("hidden"); }
+
+    const n = C.batches[fixedBatch || batches[0]].trials.length + C.batches[fixedBatch || batches[0]].repeats.length;
+    app.replaceChildren(
+      h("h1", {}, C.title_zh), h("div", { class: "en" }, C.title_en),
+      h("div", { class: "card" },
+        h("h2", {}, bi("说明", "Instructions")),
+        h("p", {}, "每一页有一条 ", h("b", {}, "参考音频"), " 和若干条 ", h("b", {}, "样本"),
+          "。参考音频带有某种情感；样本是用不同方法合成的语音，可能是另一种语言、说的是另一句话。请先听参考音频，再逐条听样本，按下面的标准给每条样本打分。"),
+        h("p", { class: "en" }, "Each page has one reference and several samples. The reference carries an emotion; the samples are synthesized by different methods and may be in another language with different content. Listen to the reference first, then each sample, and rate every sample on the scales below."),
+        h("p", {}, "每条样本须完整听过才能打分。共约 ", h("b", {}, String(n)), " 页，大约需要 " + C.minutes + " 分钟。进度会自动保存，中途关闭页面后重新打开可以继续。"),
+        h("p", { class: "en" }, "Each sample must be played to the end before rating. About " + n + " pages, about " + C.minutes + " minutes. Progress is saved automatically."),
+        h("p", {}, "不同样本的顺序在每一页都是随机的，样本之间没有固定对应关系。打分时请使用整个 1–5 分范围。"),
+        h("p", { class: "en" }, "Sample order is randomized on every page. Please use the full 1–5 range.")),
+      metricsInfo,
+      h("div", { class: "card" },
+        h("label", { class: "field", for: "rater" }, bi("听者编号", "Rater ID")), rater,
+        h("label", { class: "field", for: "batch" }, bi("组别", "Batch")), batchSel,
+        h("div", { class: "opts", style: "margin-top:12px" },
+          h("label", {}, phones, bi("我正在使用耳机", "I am wearing headphones")),
+          h("label", {}, quiet, bi("我在安静的环境中", "I am in a quiet room"))),
+        err,
+        h("div", { class: "row", style: "margin-top:14px" }, h("button", { onclick: start }, "开始 / Start"))));
+  }
+
+  // ---------- 页面: 打分 ----------
+  function trialOf(id) { return C.batches[S.batch].trials.find(t => t.id === id); }
+  function key(i, cid, mid) { return i + "|" + cid + "|" + mid; }
+
+  function renderScreen() {
+    const i = S.idx, sc = S.screens[i], t = trialOf(sc.trial);
+    const total = S.screens.length;
+    const played = new Set(), refPlayed = { v: false };
+    const tStart = Date.now();
+    const audios = [];
+
+    function track(audio, onDone) {
+      audios.push(audio);
+      audio.addEventListener("play", () => audios.forEach(a => a !== audio && a.pause()));
+      audio.addEventListener("timeupdate", () => {
+        if (audio.duration && audio.currentTime / audio.duration >= MIN_LISTEN) onDone();
+      });
+      audio.addEventListener("ended", onDone);
+    }
+
+    const refAudio = h("audio", { controls: true, preload: "auto", src: t.prompt });
+    track(refAudio, () => { if (!refPlayed.v) { refPlayed.v = true; update(); } });
+
+    const cards = sc.order.map((cid, k) => {
+      const clip = t.clips.find(c => c.id === cid);
+      const badge = h("span", { class: "played" }, "未听 / not played");
+      const audio = h("audio", { controls: true, preload: "auto", src: clip.src });
+      const inputs = [];
+      track(audio, () => {
+        if (played.has(cid)) return;
+        played.add(cid);
+        badge.textContent = "已听 / played"; badge.classList.add("yes");
+        inputs.forEach(x => (x.disabled = false));
+        update();
+      });
+      const metrics = C.metrics.map(m => {
+        const name = "r_" + k + "_" + m.id;
+        return h("div", { class: "metric" },
+          h("div", { class: "metric-name" }, m.zh + " / " + m.en),
+          h("div", { class: "pills", role: "radiogroup", "aria-label": m.en },
+            [1, 2, 3, 4, 5].map(v => {
+              const inp = h("input", { type: "radio", name, value: v, disabled: true,
+                                       checked: S.ratings[key(i, cid, m.id)] === v,
+                                       onchange: () => { S.ratings[key(i, cid, m.id)] = v; save(); update(); } });
+              inputs.push(inp);
+              return h("label", { title: m.scale_zh[v - 1] + " / " + m.scale_en[v - 1] }, inp, h("span", {}, String(v)));
+            })),
+          h("div", { class: "legend" }, h("span", {}, "1 " + m.scale_zh[0]), h("span", {}, m.scale_zh[4] + " 5")));
+      });
+      const card = h("div", { class: "clip" },
+        h("div", { class: "clip-head" }, h("span", {}, "样本 " + LETTERS[k] + " / Sample " + LETTERS[k]), badge),
+        audio, metrics);
+      card._cid = cid;
+      return card;
+    });
+
+    // 已经打过分的页面 (返回上一页时) 视为已听过
+    sc.order.forEach((cid, k) => {
+      if (C.metrics.every(m => S.ratings[key(i, cid, m.id)])) {
+        played.add(cid);
+        const b = cards[k].querySelector(".played");
+        b.textContent = "已听 / played"; b.classList.add("yes");
+        cards[k].querySelectorAll("input").forEach(x => (x.disabled = false));
+      }
+    });
+    if (played.size) refPlayed.v = true;
+
+    const status = h("span", { class: "hint" });
+    const prev = h("button", { class: "ghost", disabled: i === 0, onclick: () => go(-1) }, "上一页 / Back");
+    const next = h("button", { onclick: () => go(1) }, i === total - 1 ? "完成 / Finish" : "下一页 / Next");
+
+    function complete() {
+      return refPlayed.v && sc.order.every(cid => played.has(cid) && C.metrics.every(m => S.ratings[key(i, cid, m.id)]));
+    }
+    function update() {
+      cards.forEach(c => c.classList.toggle("done", C.metrics.every(m => S.ratings[key(i, c._cid, m.id)])));
+      const left = sc.order.filter(cid => !(played.has(cid) && C.metrics.every(m => S.ratings[key(i, cid, m.id)]))).length;
+      next.disabled = !complete();
+      status.textContent = !refPlayed.v ? "请先听参考音频 / Play the reference first"
+        : left ? "还有 " + left + " 条样本未完成 / " + left + " sample(s) left" : "本页已完成 / Page complete";
+    }
+    function go(d) {
+      audios.forEach(a => a.pause());
+      S.times[i] = (S.times[i] || 0) + (Date.now() - tStart) / 1000;
+      S.idx = i + d; save();
+      if (S.idx >= total) { S.finished = new Date().toISOString(); save(); renderEnd(); }
+      else { renderScreen(); window.scrollTo(0, 0); }
+    }
+
+    app.replaceChildren(
+      h("div", { class: "row" }, h("b", {}, C.title_zh), h("span", { class: "spacer" }),
+        h("span", { class: "hint" }, S.rater + " · Batch " + S.batch + " · " + (i + 1) + " / " + total)),
+      h("div", { class: "progress" }, h("div", { style: "width:" + (100 * i / total) + "%" })),
+      h("div", { class: "card ref" },
+        h("h2", {}, bi("参考音频", "Reference")), refAudio,
+        h("div", { class: "text hint" }, "样本的文本 / Sample text: ", h("span", { style: "color:var(--ink)" }, t.text))),
+      h("div", { class: "clips" }, cards),
+      h("div", { class: "nav row" }, prev, h("span", { class: "spacer" }), status, next));
+    update();
+  }
+
+  // ---------- 页面: 结束 ----------
+  function results() {
+    const rows = [];
+    S.screens.forEach((sc, i) => sc.order.forEach((cid, pos) => C.metrics.forEach(m => {
+      const v = S.ratings[key(i, cid, m.id)];
+      if (v) rows.push({ screen: i, trial_id: sc.trial, clip_id: cid, position: LETTERS[pos], is_repeat: sc.repeat,
+                         metric: m.id, score: v, page_seconds: Math.round(S.times[i] || 0) });
+    })));
+    return { rater: S.rater, batch: S.batch, start: S.start, finished: S.finished,
+             user_agent: S.ua, config_version: C.version, ratings: rows };
+  }
+  function toCSV(R) {
+    const cols = ["rater", "batch", "screen", "trial_id", "clip_id", "position", "is_repeat", "metric", "score", "page_seconds"];
+    const lines = [cols.join(",")];
+    for (const r of R.ratings) lines.push(cols.map(c => c in r ? r[c] : R[c]).join(","));
+    return lines.join("\n") + "\n";
+  }
+  function renderEnd() {
+    const R = results();
+    const base = "listening_" + S.rater + "_" + S.batch;
+    const msg = h("p", { class: "hint" });
+    const dl = () => download(base + ".json", JSON.stringify(R, null, 1), "application/json");
+    if (C.submit_url) {
+      msg.textContent = "正在提交… / Submitting…";
+      fetch(C.submit_url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(R) })
+        .then(r => { msg.textContent = r.ok ? "已提交，谢谢！/ Submitted, thank you!" : "提交失败，请下载结果文件发给组织者。/ Submission failed; please download and send the file."; })
+        .catch(() => { msg.textContent = "提交失败，请下载结果文件发给组织者。/ Submission failed; please download and send the file."; });
+    }
+    app.replaceChildren(
+      h("h1", {}, "完成，谢谢！"), h("div", { class: "en" }, "All done, thank you!"),
+      h("div", { class: "card" },
+        h("p", {}, "请点击下面的按钮下载结果文件，并发给测试组织者。"),
+        h("p", { class: "en" }, "Please download your result file and send it to the organizer."),
+        h("div", { class: "row" },
+          h("button", { onclick: dl }, "下载结果 (JSON) / Download"),
+          h("button", { class: "ghost", onclick: () => download(base + ".csv", toCSV(R), "text/csv") }, "CSV")),
+        msg),
+      h("div", { class: "row" }, h("span", { class: "spacer" }),
+        h("button", { class: "ghost", onclick: () => {
+          if (confirm("清除本机上的结果并重新开始？请确认已下载结果。\nClear local results and restart? Make sure you have downloaded them.")) {
+            localStorage.removeItem(STORE); S = null; renderStart();
+          } } }, "重新开始 / Reset")));
+  }
+
+  // ---------- 入口 ----------
+  if (!S) renderStart();
+  else if (S.finished) renderEnd();
+  else renderScreen();
+})();
+</script>
+</body>
+</html>
