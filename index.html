@@ -138,10 +138,29 @@ document.write('<script src="config.js?t=' + Date.now() + '"><\/script>');</scri
     document.getElementById("app").prepend(box);
   });
 
+  // 每位听者随机抽题 (种子 = 听者编号): 每个分层 g 在两种目标语言 s 里各抽 per_rater 条,
+  // 两边尽量不用同一条参考音频 → 每个方向每种情感条数相同, 中英文数量相同
+  function pickTrials(B, rnd) {
+    const cells = {};
+    for (const t of B.trials) ((cells[t.g] ||= [[], []])[t.s]).push(t);
+    const out = [];
+    for (const g of Object.keys(cells).sort((x, y) => x - y)) {
+      const usedP = new Set();
+      for (const s of shuffle([0, 1], rnd)) {
+        const pool = shuffle(cells[g][s], rnd);
+        const fresh = pool.filter(t => !usedP.has(t.prompt)), rest = pool.filter(t => usedP.has(t.prompt));
+        const pick = fresh.concat(rest).slice(0, B.per_rater);
+        pick.forEach(t => usedP.add(t.prompt));
+        out.push(...pick);
+      }
+    }
+    return out;
+  }
+
   function buildScreens(batch, rater) {
     const rnd = seeded(rater + "|" + batch);
     const B = C.batches[batch];
-    const trials = shuffle(B.trials, rnd);
+    const trials = shuffle(B.per_rater ? pickTrials(B, rnd) : B.trials, rnd);
     const screens = trials.map(t => ({ trial: t.id, repeat: false, order: shuffle(t.clips.map(c => c.id), rnd) }));
     // 重复题插到后半段, 且和原题至少隔 3 屏
     for (const rid of B.repeats) {
@@ -160,11 +179,9 @@ document.write('<script src="config.js?t=' + Date.now() + '"><\/script>');</scri
     const batches = Object.keys(C.batches);
     const fixedBatch = batches.includes(params.get("batch")) ? params.get("batch") : null;
 
-    const rater = h("input", { type: "text", id: "rater", placeholder: "例如 / e.g. R01", value: params.get("rater") || "" });
+    const rater = h("input", { type: "text", id: "rater", placeholder: "请填写你的名字 / Your name", value: params.get("rater") || "" });
     const batchSel = h("select", { id: "batch", disabled: !!fixedBatch },
       batches.map(b => h("option", { value: b, selected: b === fixedBatch }, "第 " + b + " 组 / Batch " + b)));
-    const phones = h("input", { type: "checkbox", id: "phones" });
-    const quiet = h("input", { type: "checkbox", id: "quiet" });
     const err = h("p", { class: "warn hidden" });
 
     const metricsInfo = C.metrics.map(m => h("div", { class: "card" },
@@ -176,8 +193,7 @@ document.write('<script src="config.js?t=' + Date.now() + '"><\/script>');</scri
 
     function start() {
       const r = rater.value.trim();
-      if (!r) return showErr("请填写听者编号 / Please enter your ID.");
-      if (!phones.checked || !quiet.checked) return showErr("请确认佩戴耳机、环境安静 / Please confirm headphones and a quiet room.");
+      if (!r) return showErr("请填写名字 / Please enter your name.");
       const b = fixedBatch || batchSel.value;
       S = { rater: r, batch: b, start: new Date().toISOString(), ua: navigator.userAgent,
             screens: buildScreens(b, r), idx: 0, ratings: {}, times: {}, finished: null };
@@ -185,7 +201,8 @@ document.write('<script src="config.js?t=' + Date.now() + '"><\/script>');</scri
     }
     function showErr(msg) { err.textContent = msg; err.classList.remove("hidden"); }
 
-    const n = C.batches[fixedBatch || batches[0]].trials.length + C.batches[fixedBatch || batches[0]].repeats.length;
+    const B0 = C.batches[fixedBatch || batches[0]];
+    const n = (B0.per_rater ? new Set(B0.trials.map(t => t.g)).size * 2 * B0.per_rater : B0.trials.length) + B0.repeats.length;
     app.replaceChildren(
       h("h1", {}, C.title_zh), h("div", { class: "en" }, C.title_en),
       h("div", { class: "card" },
@@ -199,11 +216,8 @@ document.write('<script src="config.js?t=' + Date.now() + '"><\/script>');</scri
         h("p", { class: "en" }, "Sample order is randomized on every page. Please use the full 1–5 range.")),
       metricsInfo,
       h("div", { class: "card" },
-        h("label", { class: "field", for: "rater" }, bi("听者编号", "Rater ID")), rater,
+        h("label", { class: "field", for: "rater" }, bi("姓名", "Name")), rater,
         batches.length > 1 ? [h("label", { class: "field", for: "batch" }, bi("组别", "Batch")), batchSel] : null,
-        h("div", { class: "opts", style: "margin-top:12px" },
-          h("label", {}, phones, bi("我正在使用耳机", "I am wearing headphones")),
-          h("label", {}, quiet, bi("我在安静的环境中", "I am in a quiet room"))),
         err,
         h("div", { class: "row", style: "margin-top:14px" }, h("button", { onclick: start }, "开始 / Start"))));
   }
