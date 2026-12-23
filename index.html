@@ -199,7 +199,7 @@
       metricsInfo,
       h("div", { class: "card" },
         h("label", { class: "field", for: "rater" }, bi("听者编号", "Rater ID")), rater,
-        h("label", { class: "field", for: "batch" }, bi("组别", "Batch")), batchSel,
+        batches.length > 1 ? [h("label", { class: "field", for: "batch" }, bi("组别", "Batch")), batchSel] : null,
         h("div", { class: "opts", style: "margin-top:12px" },
           h("label", {}, phones, bi("我正在使用耳机", "I am wearing headphones")),
           h("label", {}, quiet, bi("我在安静的环境中", "I am in a quiet room"))),
@@ -298,7 +298,7 @@
 
     app.replaceChildren(
       h("div", { class: "row" }, h("b", {}, C.title_zh), h("span", { class: "spacer" }),
-        h("span", { class: "hint" }, S.rater + " · Batch " + S.batch + " · " + (i + 1) + " / " + total)),
+        h("span", { class: "hint" }, S.rater + (Object.keys(C.batches).length > 1 ? " · Batch " + S.batch : "") + " · " + (i + 1) + " / " + total)),
       h("div", { class: "progress" }, h("div", { style: "width:" + (100 * i / total) + "%" })),
       h("div", { class: "card ref" },
         h("h2", {}, bi("参考音频", "Reference")), refAudio,
