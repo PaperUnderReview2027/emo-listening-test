@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Listening Test</title>
-<script src="config.js"></script>
+<script>/* 每次都取最新的 config.js, 避免浏览器缓存的旧配置引用已删除的音频 */
+document.write('<script src="config.js?t=' + Date.now() + '"><\/script>');</script>
 <style>
   :root {
     --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
@@ -225,6 +226,13 @@
         if (audio.duration && audio.currentTime / audio.duration >= MIN_LISTEN) onDone();
       });
       audio.addEventListener("ended", onDone);
+      audio.addEventListener("error", () => {
+        if (document.getElementById("audioerr")) return;
+        const box = document.createElement("div");
+        box.id = "audioerr"; box.className = "card warn";
+        box.textContent = "有音频加载失败。请强制刷新页面 (Windows: Ctrl+F5；Mac: Cmd+Shift+R)，进度不会丢失；仍不行请截图发给组织者。/ An audio file failed to load. Please hard-reload the page (Ctrl+F5 / Cmd+Shift+R); your progress is kept.";
+        document.getElementById("app").prepend(box);
+      });
     }
 
     const refAudio = h("audio", { controls: true, preload: "auto", src: t.prompt });
